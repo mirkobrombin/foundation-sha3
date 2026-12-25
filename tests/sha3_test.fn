@@ -1,0 +1,95 @@
+package sha3
+
+import octets
+import std.fs
+import std.parse
+
+fn word(&from octets.Reader) String {
+    var out = octets.New()
+    while true {
+        const byte = from.Byte() else {
+            panic("the vectors are cut short")
+        }
+        if byte == 32 || byte == 10 {
+            break
+        }
+        out.Push(byte)
+    }
+    const text = out.Text() else {
+        panic("the vectors are no text")
+    }
+    text
+}
+
+fn vectors() octets.Reader {
+    const file = fs.ReadBytesSync("testdata/vectors.txt", 8388608) else {
+        panic("cannot read the vectors")
+    }
+    const all = octets.FromBytes(file)
+    octets.Read($all)
+}
+
+fn number(value String) usize {
+    const out = parse.U64(value) else {
+        panic("no number: " + value)
+    }
+    usize.From(out)
+}
+
+fn sample(size usize, start usize) octets.Octets {
+    var out = octets.New()
+    var at usize = 0
+    while at < size {
+        out.Push(u64.From((at * 7 + size + start) % 256))
+        at += 1
+    }
+    out
+}
+
+test "digests are those of Python" {
+    var from = vectors()
+    var seen = 0
+    while from.Left() > 0 {
+        const size = number(word(&from))
+        const data = sample(size, 0)
+        const kinds = [Kind.SHA224, Kind.SHA256, Kind.SHA384, Kind.SHA512]
+        for kind in kinds {
+            if Sum(kind, data).Hex() != word(&from) {
+                panic("a digest is wrong")
+            }
+        }
+        const shakes = [Kind.Shake128, Kind.Shake256]
+        for kind in shakes {
+            var hasher = New(kind)
+            const half = size / 2
+            hasher.Write(data.Part(0, half))
+            hasher.Write(data.Part(half, size))
+            var stream = hasher.Stream()
+            var out = stream.Read(1)
+            out.Add(stream.Read(170))
+            out.Add(stream.Read(29))
+            if out.Hex() != word(&from) {
+                panic("a stream is wrong")
+            }
+        }
+        seen += 1
+    }
+    expect(seen == 343)
+}
+
+test "Keccak as Ethereum uses it" {
+    const none = "c5d2460186f7233c927e7db2dcc703c0" +
+        "e500b653ca82273b7bfad8045d85a470"
+    expect(Sum(.Keccak256, octets.New()).Hex() == none)
+    const some = "4e03657aea45a94fc7d47ba826c8d667" +
+        "c0d1e6e33a64a036ec44f58fa12d6c45"
+    expect(Sum(.Keccak256, octets.FromText("abc")).Hex() == some)
+}
+
+test "a digest can go on" {
+    var hasher = New(.SHA256)
+    hasher.WriteText("ab")
+    expect(hasher.Sum().Equal(Sum(.SHA256, octets.FromText("ab"))))
+    hasher.WriteText("c")
+    expect(hasher.Sum().Equal(Sum(.SHA256, octets.FromText("abc"))))
+}
